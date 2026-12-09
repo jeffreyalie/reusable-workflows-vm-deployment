@@ -88,10 +88,12 @@ jobs:
           ENV="${{ inputs.environment }}"
           VM="${{ inputs.vm_name }}"
 
-          echo "env=$ENV" >> $GITHUB_OUTPUT
-          echo "vm_name=$VM" >> $GITHUB_OUTPUT
-          echo "working_dir=terraform/env/${ENV}" >> $GITHUB_OUTPUT
-          echo "state_key=state/${ENV}/${VM}/terraform.tfstate" >> $GITHUB_OUTPUT
+          {
+            printf 'env=%s\n' "$ENV"
+            printf 'vm_name=%s\n' "$VM"
+            printf 'working_dir=terraform/env/%s\n' "$ENV"
+            printf 'state_key=state/%s/%s/terraform.tfstate\n' "$ENV" "$VM"
+          } >> "$GITHUB_OUTPUT"
 
       - name: Setup Terraform
         uses: hashicorp/setup-terraform@v3
@@ -131,7 +133,7 @@ jobs:
         working-directory: ${{ steps.vars.outputs.working_dir }}
         run: |
           IP=$(terraform output -raw vm_ip)
-          echo "vm_ip=$IP" >> $GITHUB_OUTPUT
+          echo "vm_ip=$IP" >> "$GITHUB_OUTPUT"
 
       - name: Wait for SSH
         run: |
