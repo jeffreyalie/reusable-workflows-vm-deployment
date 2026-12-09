@@ -1,4 +1,4 @@
-name: "Terraform Full - secrets"
+name: "Terraform Full - openbaod"
 
 on:
   workflow_dispatch:
@@ -18,10 +18,6 @@ on:
         required: true
 
 env:
-  # AWS_ACCESS_KEY_ID: ${{ secrets.S3_ACCESS_KEY }}
-  # AWS_SECRET_ACCESS_KEY: ${{ secrets.S3_SECRET_KEY }}
-  # AWS_DEFAULT_REGION: us-east-1
-  # S3_ENDPOINT: ${{ secrets.S3_ENDPOINT }}
   ENV: ${{ inputs.environment }}
   VM_NAME: ${{ inputs.vm_name }}
   WORKING_DIR: "terraform/env/${{ inputs.environment }}"
@@ -63,7 +59,7 @@ jobs:
     uses: admin/reusable-linting/.gitea/workflows/terraform_lint.yaml@main
 
   # ----------------------------------------------------------------
-  # Job 1: Terrafrom plan and upload to S3
+  # Job 1 Terraformplan and upload
   # ----------------------------------------------------------------
   terraform-plan:
     if: ${{ inputs.environment != '-- select --' }}
@@ -78,34 +74,99 @@ jobs:
         uses: hashicorp/setup-terraform@v3
 
       # -------------------------------------------------------------------
-      # Setup LXD certificates (optional if using password auth, but recommended for security)
-      # Provider will automatically pick up certs from ~/.config/lxc/ if they exist, defined in workflow secrets LXD_CLIENT_CERT and LXD_CLIENT_KEY
+      # Login to openbao - fetch lxd certs and aws secrets
       # -------------------------------------------------------------------
-      - name: Setup LXD Certs
+      - name: Login to OpenBao - fetch lxd certs - aws secrets
+
         env:
-          LXD_CLIENT_CERT: ${{ secrets.LXD_CLIENT_CERT }}
-          LXD_CLIENT_KEY: ${{ secrets.LXD_CLIENT_KEY }}
+          VAULT_ADDR: ${{ secrets.VAULT_ADDR }}
+          VAULT_ROLE_ID: ${{ secrets.VAULT_ROLE_ID }}
+          VAULT_SECRET_ID: ${{ secrets.VAULT_SECRET_ID }}
+
         run: |
+          set -euo pipefail
+
+          : "${VAULT_ADDR:?VAULT_ADDR is required}"
+          : "${VAULT_ROLE_ID:?VAULT_ROLE_ID is required}"
+          : "${VAULT_SECRET_ID:?VAULT_SECRET_ID is required}"
+
+          # login to openbao and fetch vault token
+          VAULT_TOKEN=$(curl -fsSk -X POST "${VAULT_ADDR}/v1/auth/approle/login" \
+              -H "Content-Type: application/json" \
+              -d "{\"role_id\":\"${VAULT_ROLE_ID}\",\"secret_id\":\"${VAULT_SECRET_ID}\"}" \
+              | jq -r '.auth.client_token // empty')
+          [ -n "$VAULT_TOKEN" ] || { echo "OpenBao login failed"; exit 1; }
+          echo "::add-mask::$VAULT_TOKEN"
+
+          # fetch aws credentials for terraform ---> S3 backend
+          AWS_SECRET=$(curl -fsSk -H "X-Vault-Token: ${VAULT_TOKEN}" \
+            "${VAULT_ADDR}/v1/homelab/data/seaweed")
+          S3_ENDPOINT=$(echo "$AWS_SECRET" | jq -r '.data.data.endpoint')
+          AWS_SECRET_ACCESS_KEY=$(echo "$AWS_SECRET" | jq -r '.data.data.secret_key')
+          AWS_ACCESS_KEY_ID=$(echo "$AWS_SECRET" | jq -r '.data.data.access_key')
+
+          for v in "$S3_ENDPOINT" "$AWS_ACCESS_KEY_ID" "$AWS_SECRET_ACCESS_KEY"; do
+            [ -n "$v" ] && [ "$v" != "null" ] || {
+              echo "Missing aws credentials or address"
+              exit 1
+            }
+          done
+
+          echo "::add-mask::$S3_ENDPOINT"
+          echo "::add-mask::$AWS_SECRET_ACCESS_KEY"
+          echo "::add-mask::$AWS_ACCESS_KEY_ID"
+
+          # Export for subsequent workflow steps
+          {
+            echo "S3_ENDPOINT=$S3_ENDPOINT"
+            echo "AWS_SECRET_ACCESS_KEY=$AWS_SECRET_ACCESS_KEY"
+            echo "AWS_ACCESS_KEY_ID=$AWS_ACCESS_KEY_ID"
+            echo "AWS_DEFAULT_REGION=us-east-1"
+          } >> "$GITHUB_ENV"
+
+          unset AWS_SECRET
+
+          # fetch lxd certs for terrafrom ----> lxdrequired provider
           mkdir -p ~/.config/lxc
+          curl -sk -H "X-Vault-Token: ${VAULT_TOKEN}" \
+            "${VAULT_ADDR}/v1/homelab/data/lxd" > ~/.config/lxc/raw.json
+          jq -r '.data.data.client_cert' ~/.config/lxc/raw.json > ~/.config/lxc/client.crt
+          jq -r '.data.data.client_key'  ~/.config/lxc/raw.json > ~/.config/lxc/client.key
+          for f in ~/.config/lxc/client.crt ~/.config/lxc/client.key; do
+            [ -s "$f" ] || { echo "empty: $f"; exit 1; }
 
-          printf "%s" "${{ secrets.LXD_CLIENT_CERT }}" > ~/.config/lxc/client.crt
-          printf "%s" "${{ secrets.LXD_CLIENT_KEY }}"  > ~/.config/lxc/client.key
-
+          done
           chmod 600 ~/.config/lxc/client.key
+
+          # Fetch Ansible SSH private key
+          mkdir -p ~/.ssh
+          chmod 700 ~/.ssh
+
+          curl -fsSk -H "X-Vault-Token: ${VAULT_TOKEN}" \
+            "${VAULT_ADDR}/v1/homelab/data/ansible" \
+            | jq -er '.data.data.ssh_private_key' > ~/.ssh/ansible_key
+
+          chmod 600 ~/.ssh/ansible_key
+
+          [ -s ~/.ssh/ansible_key ] || {
+            echo "ERROR: empty ssh_private_key"
+            exit 1
+          }
 
       # -------------------------------------------------------------------
       # Init (S3 backend on SeaweedFS)
       # Non-secret settings go in a generated backend.hcl file. The access and
-      # secret keys come from the job-level AWS_* environment variables.
+      # secret keys come from openbao vault
       # -------------------------------------------------------------------
       - name: Terraform Init
         working-directory: ${{ env.WORKING_DIR }}
-        env:
-          S3_ENDPOINT: ${{ secrets.S3_ENDPOINT }}
-          AWS_ACCESS_KEY_ID: ${{ secrets.S3_ACCESS_KEY }}
-          AWS_SECRET_ACCESS_KEY: ${{ secrets.S3_SECRET_KEY }}
-          AWS_DEFAULT_REGION: us-east-1
+
         run: |
+
+          : "${S3_ENDPOINT:?S3_ENDPOINT is missing}"
+          : "${AWS_ACCESS_KEY_ID:?AWS_ACCESS_KEY_ID is missing}"
+          : "${AWS_SECRET_ACCESS_KEY:?AWS_SECRET_ACCESS_KEY is missing}"
+
           cat > backend.hcl <<EOF
           bucket = "tfstate"
           key    = "$STATE_KEY"
@@ -138,9 +199,7 @@ jobs:
           TF_VAR_ansible_ssh_public_key: ${{ secrets.ANSIBLE_SSH_PUBLIC_KEY }}
           TF_VAR_environment: ${{ env.ENV }}
           TF_VAR_vm_name: ${{ env.VM_NAME }}
-          AWS_ACCESS_KEY_ID: ${{ secrets.S3_ACCESS_KEY }}
-          AWS_SECRET_ACCESS_KEY: ${{ secrets.S3_SECRET_KEY }}
-          AWS_DEFAULT_REGION: us-east-1
+
         run: |
           terraform plan -var-file="$TFVARS_FILE" -out=tfplan -no-color
           echo "=================== PLAN TO REVIEW ==================="
@@ -148,10 +207,7 @@ jobs:
 
       - name: Upload plan to SeaweedFS
         working-directory: ${{ env.WORKING_DIR }}
-        env:
-          S3_ENDPOINT: ${{ secrets.S3_ENDPOINT }}
-          AWS_ACCESS_KEY_ID: ${{ secrets.S3_ACCESS_KEY }}
-          AWS_SECRET_ACCESS_KEY: ${{ secrets.S3_SECRET_KEY }}
+
         run: |
           # bundle the plan with the provider lock file (it is gitignored)
           tar czf plan.tgz tfplan .terraform.lock.hcl
@@ -179,19 +235,68 @@ jobs:
         uses: hashicorp/setup-terraform@v3
 
       # -------------------------------------------------------------------
-      # Setup LXD certificates (optional if using password auth, but recommended for security)
-      # Provider will automatically pick up certs from ~/.config/lxc/ if they exist, defined in workflow secrets LXD_CLIENT_CERT and LXD_CLIENT_KEY
+      # Login to openbao - fetch lxd certs and aws secrets
       # -------------------------------------------------------------------
-      - name: Setup LXD Certs
+      - name: Login to OpenBao - fetch lxd certs - aws secrets
+
         env:
-          LXD_CLIENT_CERT: ${{ secrets.LXD_CLIENT_CERT }}
-          LXD_CLIENT_KEY: ${{ secrets.LXD_CLIENT_KEY }}
+          VAULT_ADDR: ${{ secrets.VAULT_ADDR }}
+          VAULT_ROLE_ID: ${{ secrets.VAULT_ROLE_ID }}
+          VAULT_SECRET_ID: ${{ secrets.VAULT_SECRET_ID }}
+
         run: |
+          set -euo pipefail
+
+          : "${VAULT_ADDR:?VAULT_ADDR is required}"
+          : "${VAULT_ROLE_ID:?VAULT_ROLE_ID is required}"
+          : "${VAULT_SECRET_ID:?VAULT_SECRET_ID is required}"
+
+          # login to openbao and fetch vault token
+          VAULT_TOKEN=$(curl -fsSk -X POST "${VAULT_ADDR}/v1/auth/approle/login" \
+              -H "Content-Type: application/json" \
+              -d "{\"role_id\":\"${VAULT_ROLE_ID}\",\"secret_id\":\"${VAULT_SECRET_ID}\"}" \
+              | jq -r '.auth.client_token // empty')
+          [ -n "$VAULT_TOKEN" ] || { echo "OpenBao login failed"; exit 1; }
+          echo "::add-mask::$VAULT_TOKEN"
+
+          # fetch aws credentials for terraform ---> S3 backend
+          AWS_SECRET=$(curl -fsSk -H "X-Vault-Token: ${VAULT_TOKEN}" \
+            "${VAULT_ADDR}/v1/homelab/data/seaweed")
+          S3_ENDPOINT=$(echo "$AWS_SECRET" | jq -r '.data.data.endpoint')
+          AWS_SECRET_ACCESS_KEY=$(echo "$AWS_SECRET" | jq -r '.data.data.secret_key')
+          AWS_ACCESS_KEY_ID=$(echo "$AWS_SECRET" | jq -r '.data.data.access_key')
+
+          for v in "$S3_ENDPOINT" "$AWS_ACCESS_KEY_ID" "$AWS_SECRET_ACCESS_KEY"; do
+            [ -n "$v" ] && [ "$v" != "null" ] || {
+              echo "Missing aws credentials or address"
+              exit 1
+            }
+          done
+
+          echo "::add-mask::$S3_ENDPOINT"
+          echo "::add-mask::$AWS_SECRET_ACCESS_KEY"
+          echo "::add-mask::$AWS_ACCESS_KEY_ID"
+
+          # Export for subsequent workflow steps
+          {
+            echo "S3_ENDPOINT=$S3_ENDPOINT"
+            echo "AWS_SECRET_ACCESS_KEY=$AWS_SECRET_ACCESS_KEY"
+            echo "AWS_ACCESS_KEY_ID=$AWS_ACCESS_KEY_ID"
+            echo "AWS_DEFAULT_REGION=us-east-1"
+          } >> "$GITHUB_ENV"
+
+          unset AWS_SECRET
+
+          # fetch lxd certs for terrafrom ----> lxdrequired provider
           mkdir -p ~/.config/lxc
+          curl -sk -H "X-Vault-Token: ${VAULT_TOKEN}" \
+            "${VAULT_ADDR}/v1/homelab/data/lxd" > ~/.config/lxc/raw.json
+          jq -r '.data.data.client_cert' ~/.config/lxc/raw.json > ~/.config/lxc/client.crt
+          jq -r '.data.data.client_key'  ~/.config/lxc/raw.json > ~/.config/lxc/client.key
+          for f in ~/.config/lxc/client.crt ~/.config/lxc/client.key; do
+            [ -s "$f" ] || { echo "empty: $f"; exit 1; }
 
-          printf "%s" "${{ secrets.LXD_CLIENT_CERT }}" > ~/.config/lxc/client.crt
-          printf "%s" "${{ secrets.LXD_CLIENT_KEY }}"  > ~/.config/lxc/client.key
-
+          done
           chmod 600 ~/.config/lxc/client.key
 
       # -------------------------------------------------------------------
@@ -201,11 +306,7 @@ jobs:
       # -------------------------------------------------------------------
       - name: Terraform Init
         working-directory: ${{ env.WORKING_DIR }}
-        env:
-          S3_ENDPOINT: ${{ secrets.S3_ENDPOINT }}
-          AWS_ACCESS_KEY_ID: ${{ secrets.S3_ACCESS_KEY }}
-          AWS_SECRET_ACCESS_KEY: ${{ secrets.S3_SECRET_KEY }}
-          AWS_DEFAULT_REGION: us-east-1
+
         run: |
           cat > backend.hcl <<EOF
           bucket = "tfstate"
@@ -231,10 +332,7 @@ jobs:
 
       - name: Download and extract plan from SeaweedFS
         working-directory: ${{ env.WORKING_DIR }}
-        env:
-          S3_ENDPOINT: ${{ secrets.S3_ENDPOINT }}
-          AWS_ACCESS_KEY_ID: ${{ secrets.S3_ACCESS_KEY }}
-          AWS_SECRET_ACCESS_KEY: ${{ secrets.S3_SECRET_KEY }}
+
         run: |
           # Download archive
           curl --fail --silent --show-error \
@@ -258,16 +356,13 @@ jobs:
           TF_VAR_ansible_ssh_public_key: ${{ secrets.ANSIBLE_SSH_PUBLIC_KEY }}
           TF_VAR_environment: ${{ env.ENV }}
           TF_VAR_vm_name: ${{ env.VM_NAME }}
-          AWS_ACCESS_KEY_ID: ${{ secrets.S3_ACCESS_KEY }}
-          AWS_SECRET_ACCESS_KEY: ${{ secrets.S3_SECRET_KEY }}
-          AWS_DEFAULT_REGION: us-east-1
+
         run: |
           terraform apply -auto-approve tfplan
 
       - name: Delete used plan
         if: success()
-        env:
-          S3_ENDPOINT: ${{ secrets.S3_ENDPOINT }}
+
         run: |
           curl --silent --show-error -X DELETE \
             --aws-sigv4 "aws:amz:us-east-1:s3" \
