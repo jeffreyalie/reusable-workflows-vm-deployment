@@ -9,7 +9,7 @@ on:
       vm_name:
         required: true
         type: string
-      
+
     secrets:
       VAULT_ADDR:
         required: true

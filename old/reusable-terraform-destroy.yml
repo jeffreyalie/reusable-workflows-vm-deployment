@@ -39,11 +39,11 @@ on:
       ANSIBLE_SSH_PUBLIC_KEY:
         required: true
       LXD_TRUST_PASSWORD:
-        required: false # -- true if using password auth instead of certs, but certs are recommended for security --
+        required: false   # -- true if using password auth instead of certs, but certs are recommended for security --
       LXD_CLIENT_CERT:
-        required: true # -- false if using password auth instead of certs, but certs are recommended for security --
+        required: true  # -- false if using password auth instead of certs, but certs are recommended for security --
       LXD_CLIENT_KEY:
-        required: true # -- false if using password auth instead of certs, but certs are recommended for security --
+        required: true  #   -- false if using password auth instead of certs, but certs are recommended for security --
 
 jobs:
   destroy:
@@ -55,7 +55,7 @@ jobs:
       AWS_ACCESS_KEY_ID: ${{ secrets.S3_ACCESS_KEY }}
       AWS_SECRET_ACCESS_KEY: ${{ secrets.S3_SECRET_KEY }}
       AWS_DEFAULT_REGION: us-east-1
-      
+
     steps:
       - name: Checkout Repo
         uses: actions/checkout@v4
@@ -158,7 +158,7 @@ jobs:
         env:
           TF_VAR_lxd_address: ${{ secrets.LXD_ADDRESS }}
           TF_VAR_ansible_ssh_public_key: ${{ secrets.ANSIBLE_SSH_PUBLIC_KEY }}
-          #TF_VAR_lxd_trust_password: ${{ secrets.LXD_TRUST_PASSWORD }} # -- IGNORE if using lxd certificate --
+          # TF_VAR_lxd_trust_password: ${{ secrets.LXD_TRUST_PASSWORD }} # -- IGNORE if using lxd certificate --
           TF_VAR_environment: ${{ inputs.environment }}
           TF_VAR_vm_name: ${{ inputs.vm_name }}
         run: |
