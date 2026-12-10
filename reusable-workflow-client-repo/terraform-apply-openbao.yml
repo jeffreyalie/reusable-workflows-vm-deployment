@@ -1,0 +1,30 @@
+name: "Terraform Full - openbaod"
+
+on:
+  workflow_dispatch:
+    inputs:
+      environment:
+        description: 'Select deployment mode'
+        type: choice
+        required: true
+        default: '-- select --'
+        options:
+          - '-- select --'
+          - dev
+          - prod
+
+      vm_name:
+        description: "VM name ( e.g. dev01 / prod01 ) must match tfvars file, e.g. dev01.tfvars / prod01.tfvars"
+        required: true
+
+job:
+  terrafrom-apply:
+    uses: admin/reusable-workflows/.gitea/workflows/terrafrom-apply-secret.yml@main
+    with:
+      environment: ${{ inputs.environment }}
+      vm_name: ${{ $inputs.vm_name }}
+
+    secrets:
+      VAULT_ADDR: ${{ secrets.VAULT_ADDR }}
+      VAULT_ROLE_ID: ${{ secrets.VAULT_ROLE_ID }}
+      VAULT_SECRET_ID: ${{ secrets.VAULT_SECRET_ID }}

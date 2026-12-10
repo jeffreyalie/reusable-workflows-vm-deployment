@@ -1,21 +1,21 @@
-name: "Terraform Full - openbaod"
+name: "Terraform Full - secrets"
 
 on:
-  workflow_dispatch:
+  workflow_call:
     inputs:
       environment:
-        description: 'Select deployment mode'
-        type: choice
         required: true
-        default: '-- select --'
-        options:
-          - '-- select --'
-          - dev
-          - prod
-
+        type: string
       vm_name:
-        description: "VM name ( e.g. dev01 / prod01 ) must match tfvars file, e.g. dev01.tfvars / prod01.tfvars"
         required: true
+        type: string
+    secrets:
+        VAULT_ADDR:
+          required: true
+        VAULT_ROLE_ID:
+          required: true
+        VAULT_SECRET_ID:
+          required: true
 
 env:
   ENV: ${{ inputs.environment }}
@@ -126,32 +126,39 @@ jobs:
 
           unset AWS_SECRET
 
-          # fetch lxd certs for terrafrom ----> lxdrequired provider
+          # Fetch LXD certificates and address for Terraform
           mkdir -p ~/.config/lxc
-          curl -sk -H "X-Vault-Token: ${VAULT_TOKEN}" \
-            "${VAULT_ADDR}/v1/homelab/data/lxd" > ~/.config/lxc/raw.json
-          jq -r '.data.data.client_cert' ~/.config/lxc/raw.json > ~/.config/lxc/client.crt
-          jq -r '.data.data.client_key'  ~/.config/lxc/raw.json > ~/.config/lxc/client.key
-          for f in ~/.config/lxc/client.crt ~/.config/lxc/client.key; do
-            [ -s "$f" ] || { echo "empty: $f"; exit 1; }
-
-          done
-          chmod 600 ~/.config/lxc/client.key
-
-          # Fetch Ansible SSH private key
-          mkdir -p ~/.ssh
-          chmod 700 ~/.ssh
 
           curl -fsSk -H "X-Vault-Token: ${VAULT_TOKEN}" \
-            "${VAULT_ADDR}/v1/homelab/data/ansible" \
-            | jq -er '.data.data.ssh_private_key' > ~/.ssh/ansible_key
+            "${VAULT_ADDR}/v1/homelab/data/lxd" > ~/.config/lxc/raw.json
 
-          chmod 600 ~/.ssh/ansible_key
+          LXD_ADDRESS=$(jq -er '.data.data.address' ~/.config/lxc/raw.json)
 
-          [ -s ~/.ssh/ansible_key ] || {
-            echo "ERROR: empty ssh_private_key"
-            exit 1
-          }
+          jq -er '.data.data.client_cert' ~/.config/lxc/raw.json > ~/.config/lxc/client.crt
+          jq -er '.data.data.client_key'  ~/.config/lxc/raw.json > ~/.config/lxc/client.key
+
+          for f in ~/.config/lxc/client.crt ~/.config/lxc/client.key; do
+            [ -s "$f" ] || { echo "Empty: $f"; exit 1; }
+          done
+
+          [ -n "$LXD_ADDRESS" ] || { echo "LXD address empty"; exit 1; }
+
+          # Export for subsequent workflow steps
+          echo "LXD_ADDRESS=$LXD_ADDRESS" >> "$GITHUB_ENV"
+
+          chmod 600 ~/.config/lxc/client.crt ~/.config/lxc/client.key
+          rm -f ~/.config/lxc/raw.json
+
+          # Fetch Ansible SSH public key
+          PUB=$(curl -fsSk -H "X-Vault-Token: ${VAULT_TOKEN}" \
+            "${VAULT_ADDR}/v1/homelab/data/ansible")
+          ANSIBLE_SSH_PUBLIC_KEY=$(echo "$PUB" | jq -r '.data.data.ssh_public_key // empty')
+
+          [ -n "$ANSIBLE_SSH_PUBLIC_KEY" ] || { echo "Public key empty"; exit 1; }
+
+          # Export for subsequent workflow steps
+          echo "ANSIBLE_SSH_PUBLIC_KEY=$ANSIBLE_SSH_PUBLIC_KEY" >> "$GITHUB_ENV"
+          unset PUB
 
       # -------------------------------------------------------------------
       # Init (S3 backend on SeaweedFS)
@@ -195,8 +202,8 @@ jobs:
       - name: Terraform Plan
         working-directory: ${{ env.WORKING_DIR }}
         env:
-          TF_VAR_lxd_address: ${{ secrets.LXD_ADDRESS }}
-          TF_VAR_ansible_ssh_public_key: ${{ secrets.ANSIBLE_SSH_PUBLIC_KEY }}
+          TF_VAR_lxd_address: ${{ env.LXD_ADDRESS }}
+          TF_VAR_ansible_ssh_public_key: ${{ env.ANSIBLE_SSH_PUBLIC_KEY }}
           TF_VAR_environment: ${{ env.ENV }}
           TF_VAR_vm_name: ${{ env.VM_NAME }}
 
@@ -287,17 +294,39 @@ jobs:
 
           unset AWS_SECRET
 
-          # fetch lxd certs for terrafrom ----> lxdrequired provider
+          # Fetch LXD certificates and address for Terraform
           mkdir -p ~/.config/lxc
-          curl -sk -H "X-Vault-Token: ${VAULT_TOKEN}" \
-            "${VAULT_ADDR}/v1/homelab/data/lxd" > ~/.config/lxc/raw.json
-          jq -r '.data.data.client_cert' ~/.config/lxc/raw.json > ~/.config/lxc/client.crt
-          jq -r '.data.data.client_key'  ~/.config/lxc/raw.json > ~/.config/lxc/client.key
-          for f in ~/.config/lxc/client.crt ~/.config/lxc/client.key; do
-            [ -s "$f" ] || { echo "empty: $f"; exit 1; }
 
+          curl -fsSk -H "X-Vault-Token: ${VAULT_TOKEN}" \
+            "${VAULT_ADDR}/v1/homelab/data/lxd" > ~/.config/lxc/raw.json
+
+          LXD_ADDRESS=$(jq -er '.data.data.address' ~/.config/lxc/raw.json)
+
+          jq -er '.data.data.client_cert' ~/.config/lxc/raw.json > ~/.config/lxc/client.crt
+          jq -er '.data.data.client_key'  ~/.config/lxc/raw.json > ~/.config/lxc/client.key
+
+          for f in ~/.config/lxc/client.crt ~/.config/lxc/client.key; do
+            [ -s "$f" ] || { echo "Empty: $f"; exit 1; }
           done
-          chmod 600 ~/.config/lxc/client.key
+
+          [ -n "$LXD_ADDRESS" ] || { echo "LXD address empty"; exit 1; }
+
+          # Export for subsequent workflow steps
+          echo "LXD_ADDRESS=$LXD_ADDRESS" >> "$GITHUB_ENV"
+
+          chmod 600 ~/.config/lxc/client.crt ~/.config/lxc/client.key
+          rm -f ~/.config/lxc/raw.json
+
+          # Fetch Ansible SSH public key
+          PUB=$(curl -fsSk -H "X-Vault-Token: ${VAULT_TOKEN}" \
+            "${VAULT_ADDR}/v1/homelab/data/ansible")
+          ANSIBLE_SSH_PUBLIC_KEY=$(echo "$PUB" | jq -r '.data.data.ssh_public_key // empty')
+
+          [ -n "$ANSIBLE_SSH_PUBLIC_KEY" ] || { echo "Public key empty"; exit 1; }
+
+          # Export for subsequent workflow steps
+          echo "ANSIBLE_SSH_PUBLIC_KEY=$ANSIBLE_SSH_PUBLIC_KEY" >> "$GITHUB_ENV"
+          unset PUB
 
       # -------------------------------------------------------------------
       # Init (S3 backend on SeaweedFS)
@@ -352,8 +381,8 @@ jobs:
       - name: Terraform-apply
         working-directory: ${{ env.WORKING_DIR }}
         env:
-          TF_VAR_lxd_address: ${{ secrets.LXD_ADDRESS }}
-          TF_VAR_ansible_ssh_public_key: ${{ secrets.ANSIBLE_SSH_PUBLIC_KEY }}
+          TF_VAR_lxd_address: ${{ env.LXD_ADDRESS }}
+          TF_VAR_ansible_ssh_public_key: ${{ env.ANSIBLE_SSH_PUBLIC_KEY }}
           TF_VAR_environment: ${{ env.ENV }}
           TF_VAR_vm_name: ${{ env.VM_NAME }}
 
