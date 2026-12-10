@@ -17,12 +17,12 @@ on:
         description: "VM name ( e.g. dev01 / prod01 ) must match tfvars file, e.g. dev01.tfvars / prod01.tfvars"
         required: true
 
-job:
+jobs:
   terrafrom-apply:
     uses: admin/reusable-workflows/.gitea/workflows/terrafrom-apply-openbao.yml@main
     with:
       environment: ${{ inputs.environment }}
-      vm_name: ${{ $inputs.vm_name }}
+      vm_name: ${{ inputs.vm_name }}
 
     secrets:
       VAULT_ADDR: ${{ secrets.VAULT_ADDR }}
