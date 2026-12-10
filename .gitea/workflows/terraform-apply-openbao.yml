@@ -59,7 +59,7 @@ jobs:
     uses: admin/reusable-linting/.gitea/workflows/terraform_lint.yaml@main
 
   # ----------------------------------------------------------------
-  # Job 1 Terraformplan and upload
+  # Job 1 Terraform plan and upload and apply
   # ----------------------------------------------------------------
   terraform-plan:
     if: ${{ inputs.environment != '-- select --' }}
@@ -208,6 +208,11 @@ jobs:
           TF_VAR_vm_name: ${{ env.VM_NAME }}
 
         run: |
+          : "${TF_VAR_lxd_address:?LXD address is required}"
+          : "${TF_VAR_ansible_ssh_public_key:?SSH public key is required}"
+          : "${TF_VAR_environment:?Environment is required}"
+          : "${TF_VAR_vm_name:?VM name is required}"
+
           terraform plan -var-file="$TFVARS_FILE" -out=tfplan -no-color
           echo "=================== PLAN TO REVIEW ==================="
           terraform show tfplan
@@ -293,6 +298,7 @@ jobs:
           } >> "$GITHUB_ENV"
 
           unset AWS_SECRET
+
 
           # Fetch LXD certificates and address for Terraform
           mkdir -p ~/.config/lxc
@@ -387,6 +393,11 @@ jobs:
           TF_VAR_vm_name: ${{ env.VM_NAME }}
 
         run: |
+          : "${TF_VAR_lxd_address:?LXD address is required}"
+          : "${TF_VAR_ansible_ssh_public_key:?SSH public key is required}"
+          : "${TF_VAR_environment:?Environment is required}"
+          : "${TF_VAR_vm_name:?VM name is required}"
+
           terraform apply -auto-approve tfplan
 
       - name: Delete used plan
