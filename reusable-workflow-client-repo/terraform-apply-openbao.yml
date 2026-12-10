@@ -1,4 +1,4 @@
-name: "Terraform Full - openbaod"
+name: "TF apply openbaod - reusable"
 
 on:
   workflow_dispatch:

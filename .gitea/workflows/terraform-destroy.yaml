@@ -1,4 +1,4 @@
-name: "Terraform Full - secrets"
+name: "TF destroy"
 
 on:
   workflow_call:

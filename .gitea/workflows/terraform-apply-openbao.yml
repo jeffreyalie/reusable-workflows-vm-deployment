@@ -1,4 +1,4 @@
-name: "Terraform Full - secrets"
+name: "TF apply - openbao"
 
 on:
   workflow_call:
