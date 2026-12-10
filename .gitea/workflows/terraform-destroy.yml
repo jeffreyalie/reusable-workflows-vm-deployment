@@ -39,7 +39,6 @@ jobs:
   # Job 1: Plan and upload to S3
   # ----------------------------------------------------------------
   terraform-plan:
-    needs: tfvar-check
     runs-on: ubuntu-latest
 
     steps:
