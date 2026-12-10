@@ -1,4 +1,4 @@
-name: "Terraform destroy - secrets"
+name: "Terraform Full - secrets"
 
 on:
   workflow_call:
@@ -11,17 +11,22 @@ on:
         type: string
 
     secrets:
-      VAULT_ADDR:
+      LXD_ADDRESS:
         required: true
-      VAULT_ROLE_ID:
+      LXD_CLIENT_CERT:
         required: true
-      VAULT_SECRET_ID:
+      LXD_CLIENT_KEY:
         required: true
+      S3_SECRET_KEY:
+        required: true
+      S3_ACCESS_KEY:
+        required: true
+      S3_ENDPOINT:
+        required: true
+      ANSIBLE_SSH_PUBLIC_KEY:
+        required: true
+
 env:
-  # AWS_ACCESS_KEY_ID: ${{ secrets.S3_ACCESS_KEY }}
-  # AWS_SECRET_ACCESS_KEY: ${{ secrets.S3_SECRET_KEY }}
-  # AWS_DEFAULT_REGION: us-east-1
-  # S3_ENDPOINT: ${{ secrets.S3_ENDPOINT }}
   ENV: ${{ inputs.environment }}
   VM_NAME: ${{ inputs.vm_name }}
   WORKING_DIR: "terraform/env/${{ inputs.environment }}"
@@ -237,7 +242,7 @@ jobs:
       # -------------------------------------------------------------------
       # Terraform destroy
       # -------------------------------------------------------------------
-      - name: Terraform-apply
+      - name: Terraform-destroy
         working-directory: ${{ env.WORKING_DIR }}
         env:
           TF_VAR_lxd_address: ${{ secrets.LXD_ADDRESS }}
