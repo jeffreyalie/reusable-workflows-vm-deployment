@@ -69,7 +69,7 @@ jobs:
   # Job 1: deploy ansible roles
   # -------------------------------------------------------------------
   deploy-ansible-roles:
-    needs: ansible-linting  
+    needs: ansible-linting
     uses: admin/reusable-workflows-vm-deployment/.gitea/workflows/ansible-secrets.yml@main
     with:
       environment: ${{ inputs.environment }}
