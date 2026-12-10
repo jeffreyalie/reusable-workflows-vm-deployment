@@ -35,25 +35,6 @@ env:
   PLAN_KEY: "plan/${{ inputs.environment }}/${{ inputs.vm_name }}"
 
 jobs:
-  # -------------------------------------------------------------------
-  # Job 0:Validate tfvars exists
-  # -------------------------------------------------------------------
-  tfvar-check:
-    if: ${{ inputs.environment != '-- select --' && inputs.confirm_destroy == 'yes' }}
-    runs-on: ubuntu-latest
-
-    steps:
-      - name: Checkout Repo
-        uses: actions/checkout@v4
-
-      - name: Validate tfvars exists
-        working-directory: ${{ env.WORKING_DIR }}
-
-        run: |
-          if [ ! -f "$TFVARS_FILE" ]; then
-            echo "::error:: tfvars file not found: $TFVARS_FILE"
-            exit 1
-          fi
   # ----------------------------------------------------------------
   # Job 1: Plan and upload to S3
   # ----------------------------------------------------------------
